@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>電子畫框圖片上傳</title>
+<style>
+body { font-family: Arial, sans-serif; display: flex; flex-direction: column; align-items: center; margin: 0; padding: 20px; background: #f0f0f0; }
+h2 { text-align: center; }
+
+#container { display: flex; gap: 40px; margin-top: 20px; flex-wrap: wrap; justify-content: center; }
+#canvasContainer { position: relative; border: 2px solid #333; background: #000; width: 320px; height: 240px; touch-action: none; }
+#imageCanvas { display: block; width: 100%; height: 100%; }
+#cropBox { position: absolute; border: 2px dashed red; cursor: move; }
+#resizeHandle { position: absolute; width: 12px; height: 12px; background: red; bottom: 0; right: 0; cursor: se-resize; }
+#previewContainer { display: flex; flex-direction: column; align-items: center; background: #fff; border: 2px solid #333; padding: 10px; }
+#previewImg { width: 320px; height: 240px; border: 1px solid #000; }
+#info { margin-top: 10px; text-align: center; }
+button { margin-top: 10px; padding: 10px 20px; font-size: 16px; cursor: pointer; }
+progress { width: 100%; margin-top: 5px; }
+</style>
+</head>
+<body>
+
+<h2>電子畫框圖片上傳</h2>
+
+<input type="file" id="fileInput" accept="image/*"><br>
+
+<div id="container">
+  <div id="canvasContainer">
+    <canvas id="imageCanvas" width="320" height="240"></canvas>
+    <div id="cropBox"><div id="resizeHandle"></div></div>
+  </div>
+  <div id="previewContainer">
+    <h3>裁切後預覽</h3>
+    <img id="previewImg" src="" alt="預覽">
+    <div id="info">
+      <p>原始大小: <span id="origSize">0 KB</span></p>
+      <p>裁切後大小: <span id="uploadSize">0 KB</span></p>
+      <p>上傳進度: <span id="progressText">0%</span></p>
+      <progress id="uploadProgress" value="0" max="100"></progress>
+      <button onclick="startUpload()">開始上傳</button>
+    </div>
+  </div>
+</div>
+
+<script>
+let canvas=document.getElementById('imageCanvas');
+let ctx=canvas.getContext('2d');
+let cropBox=document.getElementById('cropBox');
+let resizeHandle=document.getElementById('resizeHandle');
+let img=new Image();
+
+let origSizeDisplay=document.getElementById('origSize');
+let uploadSizeDisplay=document.getElementById('uploadSize');
+let progressText=document.getElementById('progressText');
+let uploadProgress=document.getElementById('uploadProgress');
+let previewImg=document.getElementById('previewImg');
+
+let dragging=false,resizing=false;
+let offsetX,offsetY;
+let crop={x:20,y:20,w:280,h:210};
+let rgb565Blob=null;
+
+function getPoint(e){return e.touches?{x:e.touches[0].clientX,y:e.touches[0].clientY}:{x:e.clientX,y:e.clientY};}
+function startAction(e){e.preventDefault();if(e.target===resizeHandle)resizing=true;else{dragging=true;const rect=cropBox.getBoundingClientRect();const p=getPoint(e);offsetX=p.x-rect.left;offsetY=p.y-rect.top;}}
+function moveAction(e){if(!dragging&&!resizing)return;e.preventDefault();const rect=canvas.getBoundingClientRect();const p=getPoint(e);const x=p.x-rect.left;const y=p.y-rect.top;
+if(dragging){crop.x=Math.max(0,Math.min(canvas.width-crop.w,x-offsetX));crop.y=Math.max(0,Math.min(canvas.height-crop.h,y-offsetY));}
+if(resizing){let desiredW=x-crop.x; if(desiredW>0){let maxW1=canvas.width-crop.x; let maxW2=(canvas.height-crop.y)*4/3; let finalW=Math.min(desiredW,maxW1,maxW2); crop.w=finalW; crop.h=finalW*3/4;}}updateCropBox();updatePreviewBlob();}
+function endAction(){dragging=false;resizing=false;}
+
+cropBox.addEventListener('mousedown',startAction);
+cropBox.addEventListener('touchstart',startAction,{passive:false});
+document.addEventListener('mousemove',moveAction);
+document.addEventListener('touchmove',moveAction,{passive:false});
+document.addEventListener('mouseup',endAction);
+document.addEventListener('touchend',endAction);
+
+document.getElementById('fileInput').addEventListener('change',function(e){
+  const file=e.target.files[0];
+  if(!file)return;
+  origSizeDisplay.textContent=(file.size/1024).toFixed(2)+' KB';
+
+  const reader=new FileReader();
+  reader.onload=function(evt){
+    img.onload=function(){
+      // 縮放圖片以適合固定 320x240 canvas
+      const scaleX=canvas.width/img.width;
+      const scaleY=canvas.height/img.height;
+      const scale=Math.min(scaleX,scaleY);
+      const imgW=img.width*scale;
+      const imgH=img.height*scale;
+      const offsetX=(canvas.width-imgW)/2;
+      const offsetY=(canvas.height-imgH)/2;
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.drawImage(img,0,0,img.width,img.height,offsetX,offsetY,imgW,imgH);
+
+      // 初始裁切框
+      crop.x=offsetX+10; crop.y=offsetY+10;
+      crop.w=imgW-20; crop.h=crop.w*3/4;
+      updateCropBox();
+      updatePreviewBlob();
+    }
+    img.src=evt.target.result;
+  }
+  reader.readAsDataURL(file);
+});
+
+function updateCropBox(){cropBox.style.left=crop.x+'px'; cropBox.style.top=crop.y+'px'; cropBox.style.width=crop.w+'px'; cropBox.style.height=crop.h+'px';}
+
+function updatePreviewBlob(){
+  let origX=(crop.x-(canvas.width-img.width*Math.min(canvas.width/img.width,canvas.height/img.height)) /2)/(Math.min(canvas.width/img.width,canvas.height/img.height));
+  let origY=(crop.y-(canvas.height-img.height*Math.min(canvas.width/img.width,canvas.height/img.height)) /2)/(Math.min(canvas.width/img.width,canvas.height/img.height));
+  let origW=crop.w/Math.min(canvas.width/img.width,canvas.height/img.height);
+  let origH=crop.h/Math.min(canvas.width/img.width,canvas.height/img.height);
+
+  let tempCanvas=document.createElement('canvas'); tempCanvas.width=320; tempCanvas.height=240; let tempCtx=tempCanvas.getContext('2d');
+  tempCtx.drawImage(img,origX,origY,origW,origH,0,0,320,240);
+
+  let imgData=tempCtx.getImageData(0,0,320,240); let data=imgData.data;
+  let buffer=new ArrayBuffer(320*240*2); let view=new DataView(buffer);
+  for(let i=0;i<320*240;i++){ let r=data[i*4],g=data[i*4+1],b=data[i*4+2]; let rgb565=((r&0xF8)<<8)|((g&0xFC)<<3)|(b>>3); view.setUint16(i*2,rgb565,false);}
+  rgb565Blob=new Blob([buffer],{type:'application/octet-stream'});
+  uploadSizeDisplay.textContent=(buffer.byteLength/1024).toFixed(2)+' KB';
+
+  let previewCanvas=document.createElement('canvas'); previewCanvas.width=320; previewCanvas.height=240; let previewCtx=previewCanvas.getContext('2d');
+  let imgData2=previewCtx.createImageData(320,240);
+  for(let i=0;i<320*240;i++){ let val=view.getUint16(i*2,false); imgData2.data[i*4]=((val>>11)&0x1F)<<3; imgData2.data[i*4+1]=((val>>5)&0x3F)<<2; imgData2.data[i*4+2]=(val&0x1F)<<3; imgData2.data[i*4+3]=255;}
+  previewCtx.putImageData(imgData2,0,0);
+  previewImg.src=previewCanvas.toDataURL();
+}
+
+function startUpload(){
+  if(!rgb565Blob){ alert("請先選擇並裁切圖片"); return; }
+  const xhr=new XMLHttpRequest(); xhr.open('POST','/upload',true);
+  xhr.upload.onprogress=function(e){if(e.lengthComputable){ let percent=Math.round((e.loaded/e.total)*100); uploadProgress.value=percent; progressText.textContent=percent+'%';}};
+  xhr.onload=function(){if(xhr.status===200){ uploadProgress.value=100; progressText.textContent='100%'; alert('上傳完成！'); previewImg.src='/uploaded.raw?t='+new Date().getTime();} else{console.error('上傳失敗:',xhr.status,xhr.responseText);}};
+  xhr.onerror=function(){console.error('上傳發生錯誤');};
+  const formData=new FormData(); formData.append('file',rgb565Blob,'uploaded.raw'); xhr.send(formData);
+}
+</script>
+</body>
+</html>
